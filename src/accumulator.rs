@@ -95,7 +95,7 @@ impl Accumulator {
         &mut self,
         source_num: u8,
         pool_num: u8,
-        data: &str,
+        data: &[u8],
     ) -> Result<(), AccumulatorError> {
         if data.is_empty() || data.len() > 32 {
             return Err(AccumulatorError::InvalidData);
@@ -104,10 +104,12 @@ impl Accumulator {
             return Err(AccumulatorError::InvalidIndex);
         }
 
-        let data_length = data.len();
+        let mut event = Vec::with_capacity(2 + data.len());
+        event.push(source_num);
+        event.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        event.extend_from_slice(data);
 
-        let event_data = format!("{source_num}|{data_length}|{data}");
-        self.pools[pool_num as usize].mix(&event_data);
+        self.pools[pool_num as usize].mix(&event);
         Ok(())
     }
 }
