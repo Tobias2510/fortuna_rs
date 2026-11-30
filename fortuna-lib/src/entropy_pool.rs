@@ -15,7 +15,6 @@ impl EntropyPool {
     }
 
     pub fn mix(&mut self, input: &[u8]) {
-        // Not sure yet if I should use &str or &[u8].
         let mut hasher = Sha256::new();
 
         hasher.update(self.state);
