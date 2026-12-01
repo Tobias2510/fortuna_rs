@@ -1,17 +1,38 @@
+use core::fmt;
 use rand_chacha::{
     ChaCha20Rng,
     rand_core::{Rng, SeedableRng, TryCryptoRng, TryRng},
 };
 use sha2::{Digest, Sha256};
-use std::convert::Infallible;
+
+pub const MAX_REQUEST_BYTES: usize = 1 << 20; // 2^20 -> 1Mb
+
+#[derive(Debug)]
+pub enum GeneratorError {
+    NotSeeded,
+    TooMuchData,
+}
+
+impl fmt::Display for GeneratorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GeneratorError::NotSeeded => {
+                write!(f, "Generator is not seeded!")
+            }
+            GeneratorError::TooMuchData => {
+                write!(f, "Too much data requested! Max 1Mb!")
+            }
+        }
+    }
+}
+
+impl std::error::Error for GeneratorError {}
 
 #[derive(Debug)]
 pub struct Generator {
     rng: ChaCha20Rng,
     pub seeded: bool,
 }
-
-const MAX_REQUEST_BYTES: usize = 1 << 20; // 2^20 -> 1Mb
 
 impl Generator {
     pub fn new() -> Self {
@@ -36,14 +57,32 @@ impl Generator {
 
         self.seeded = true;
     }
+}
 
-    pub fn fill_bytes(&mut self, dst: &mut [u8]) {
+impl TryRng for Generator {
+    type Error = GeneratorError;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        let mut buffer = [0u8; 4];
+        self.try_fill_bytes(&mut buffer)?;
+
+        Ok(u32::from_le_bytes(buffer))
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        let mut buffer = [0u8; 8];
+        self.try_fill_bytes(&mut buffer)?;
+
+        Ok(u64::from_le_bytes(buffer))
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
         if !self.seeded {
-            panic!("Generator is not seeded yet!");
+            return Err(GeneratorError::NotSeeded);
         }
 
         if dst.len() > MAX_REQUEST_BYTES {
-            panic!("Not more data than 1Mb allowed!")
+            return Err(GeneratorError::TooMuchData);
         }
 
         match self.rng.try_fill_bytes(dst) {
@@ -57,28 +96,7 @@ impl Generator {
         let pos = self.rng.get_word_pos();
         self.rng = ChaCha20Rng::from_seed(new_key);
         self.rng.set_word_pos(pos);
-    }
-}
 
-impl TryRng for Generator {
-    type Error = Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
-        let mut buffer = [0u8; 4];
-        self.fill_bytes(&mut buffer);
-
-        Ok(u32::from_le_bytes(buffer))
-    }
-
-    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
-        let mut buffer = [0u8; 8];
-        self.fill_bytes(&mut buffer);
-
-        Ok(u64::from_le_bytes(buffer))
-    }
-
-    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible> {
-        self.fill_bytes(dst);
         Ok(())
     }
 }

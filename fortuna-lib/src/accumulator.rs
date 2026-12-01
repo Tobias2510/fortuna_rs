@@ -1,5 +1,8 @@
+use crate::generator::MAX_REQUEST_BYTES;
+
 use super::entropy_pool::EntropyPool;
 use super::generator::Generator;
+use super::generator::GeneratorError;
 use rand_chacha::rand_core::TryRng;
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -66,31 +69,6 @@ impl Accumulator {
         hasher.finalize().into()
     }
 
-    pub fn fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), AccumulatorError> {
-        // Immedately seed if there is enough entropy.
-        if !self.generator.seeded {
-            if self.pools[0].size() >= MIN_POOL_SIZE {
-                let seed = self.seed();
-                self.generator.reseed(&seed);
-                self.time = Instant::now();
-            } else {
-                return Err(AccumulatorError::NotSeeded);
-            }
-        }
-
-        // Check if 100ms elapsed and if Pool 0 has enough bytes.
-        if self.time.elapsed().as_millis() >= MIN_RESEED_INTERVAL
-            && self.pools[0].size() >= MIN_POOL_SIZE
-        {
-            let seed = self.seed();
-            self.generator.reseed(&seed);
-            self.time = Instant::now();
-        }
-
-        self.generator.fill_bytes(dst);
-        Ok(())
-    }
-
     pub fn add_event(
         &mut self,
         source_num: u8,
@@ -119,19 +97,51 @@ impl TryRng for Accumulator {
 
     fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
         let mut buffer = [0u8; 4];
-        self.fill_bytes(&mut buffer)?;
+        self.try_fill_bytes(&mut buffer)?;
 
         Ok(u32::from_le_bytes(buffer))
     }
 
     fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
         let mut buffer = [0u8; 8];
-        self.fill_bytes(&mut buffer)?;
+        self.try_fill_bytes(&mut buffer)?;
 
         Ok(u64::from_le_bytes(buffer))
     }
 
     fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-        self.fill_bytes(dst)
+        // Immedately seed if there is enough entropy.
+        if !self.generator.seeded {
+            if self.pools[0].size() >= MIN_POOL_SIZE {
+                let seed = self.seed();
+                self.generator.reseed(&seed);
+                self.time = Instant::now();
+            } else {
+                return Err(AccumulatorError::NotSeeded);
+            }
+        }
+
+        // Check if 100ms elapsed and if Pool 0 has enough bytes.
+        if self.time.elapsed().as_millis() >= MIN_RESEED_INTERVAL
+            && self.pools[0].size() >= MIN_POOL_SIZE
+        {
+            let seed = self.seed();
+            self.generator.reseed(&seed);
+            self.time = Instant::now();
+        }
+
+        // Chunk the data and fill each 1Mb or less with data.
+        for chunk in dst.chunks_mut(MAX_REQUEST_BYTES) {
+            let fill_result = self.generator.try_fill_bytes(chunk);
+
+            match fill_result {
+                Err(GeneratorError::NotSeeded) => return Err(AccumulatorError::NotSeeded),
+                // Can't reach this error, bc of chunking.
+                Err(GeneratorError::TooMuchData) => panic!("Too much data. Max 1Mb per fill!"),
+                Ok(()) => (),
+            }
+        }
+
+        Ok(())
     }
 }
